@@ -33,6 +33,10 @@ window.supabase = { createClient: function () { return { auth: {
   onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
   signOut: async () => ({}), signInWithPassword: async () => ({ data: { session: null }, error: null }),
   updateUser: async () => ({ error: null })
+}, rpc: async function (fn, args) {
+  const r = await fetch(window.AOPL_CONFIG.supabaseUrl + '/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) });
+  const b = await r.json();
+  return r.ok ? { data: b, error: null } : { data: null, error: b };
 } }; } };`;
 
 /**
@@ -64,6 +68,16 @@ async function openAdmin(browser, baseUrl, handlers, pagePath = '/index.html') {
       if (!body) return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'TEST_UNMOCKED_' + action }) });
       if (body.__status) { const { __status, ...rest } = body; return route.fulfill({ status: __status, contentType: 'application/json', body: JSON.stringify({ ok: false, ...rest }) }); }
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, ...body }) });
+    }
+    // Database functions called with client.rpc(): handlers['rpc:<name>'] (a body with __status is sent as that error).
+    const rpc = url.pathname.match(/\/rest\/v1\/rpc\/([\w]+)$/);
+    if (rpc) {
+      calls.push({ rpc: rpc[1], payload: JSON.parse(route.request().postData() || '{}') });
+      const h = handlers['rpc:' + rpc[1]];
+      const body = typeof h === 'function' ? h() : h;
+      if (!body) return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code: 'PGRST202', message: 'Could not find the function public.' + rpc[1] }) });
+      if (body.__status) { const { __status, ...rest } = body; return route.fulfill({ status: __status, contentType: 'application/json', body: JSON.stringify(rest) }); }
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
     }
     if (url.hostname === 'x' || url.pathname === '/x') return route.fulfill({ status: 404, body: '' });
     // Anything else (including any request to a real Supabase host) is blocked and recorded.
