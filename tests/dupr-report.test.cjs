@@ -8,6 +8,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { DUPR, registrations, match, g, n } = require('./dupr-fixtures.cjs');
 
+// Game IDs behind the DUPR Ready rows (the DUPR layout itself has no game id column; rows follow this order).
+const readyIds = rep => JSON.parse(JSON.stringify(rep.eligible.map(g => g.gameId)));
 const sheet = (rep, name) => rep.sheets.find(s => s.name === name);
 const col = (s, header) => s.header.indexOf(header);
 // The builder runs in its own vm realm: JSON round-trip so deepStrictEqual compares plain values.
@@ -32,7 +34,7 @@ test('happy path: every played doubles game is DUPR-ready with its actual player
   assert.deepStrictEqual([wd['Team A Player 1'], wd['Team A Player 2'], wd['Team B Player 1'], wd['Team B Player 2']],
     [n('D14-A1', 'W1'), n('D14-A1', 'W2'), n('D14-A2', 'W1'), n('D14-A2', 'W2')]);
   assert.strictEqual(wd['Team A Player 1 DUPR ID'], 'TD14A11');
-  assert.strictEqual(wd['Players From'], "Format rule: team's 2 women");
+  assert.strictEqual(wd['Players From'], "Roster: team's 2 women");
   assert.strictEqual(wd['Winning Team'], 'THE PICKLE CAVE');
   const xd1 = games.find(r => r['Game ID'] === 'D14-A1-A2-XD1');
   assert.deepStrictEqual([xd1['Team A Player 1'], xd1['Team A Player 2']], [n('D14-A1', 'M1'), n('D14-A1', 'W1')]);
@@ -48,10 +50,18 @@ test('happy path: every played doubles game is DUPR-ready with its actual player
   assert.deepStrictEqual(gm.map(r => [r.Bracket, r.Stage, r.Scheduled, r.Court]), Array(3).fill(['Knockout', 'Gold Match', '3:00 PM', 5]));
 
   const dupr = rowsOf(rep, 'DUPR Ready');
+  const ids = readyIds(rep);
   assert.strictEqual(dupr.length, 7, 'all doubles games, no Dreambreaker');
-  assert.ok(!dupr.some(r => r['Game ID'].endsWith('-DB')));
-  assert.strictEqual(new Set(dupr.map(r => r['Game ID'])).size, dupr.length, 'no duplicates');
-  assert.ok(dupr.every(r => r['Match Date'] === '2026-11-14'));
+  assert.deepStrictEqual(ids, ['D14-A1-A2-WD', 'D14-A1-A2-MD', 'D14-A1-A2-XD1', 'D14-A1-A2-XD2', 'D14-GM-WD', 'D14-GM-MD', 'D14-GM-XD1']);
+  assert.strictEqual(new Set(ids).size, dupr.length, 'no duplicates');
+  // Official DUPR layout: one DUPR match per game, game score in Game 1 only.
+  assert.deepStrictEqual(dupr[2], {
+    matchType: 'D', event: "DND's ALL-OUT Pickleball League", date: '2026-11-14',
+    playerA1: n('D14-A1', 'M1'), playerA1DuprId: 'TD14A12', playerA1ExternalId: '', playerA2: n('D14-A1', 'W1'), playerA2DuprId: 'TD14A11', playerA2ExternalId: '',
+    playerB1: n('D14-A2', 'M1'), playerB1DuprId: 'TD14A22', playerB1ExternalId: '', playerB2: n('D14-A2', 'W1'), playerB2DuprId: 'TD14A21', playerB2ExternalId: '',
+    teamAGame1: 25, teamBGame1: 24, teamAGame2: '', teamBGame2: '', teamAGame3: '', teamBGame3: '', teamAGame4: '', teamBGame4: '', teamAGame5: '', teamBGame5: '',
+    location: 'Kingcourts Pickleball, San Fernando, Pampanga', scoreType: 'RALLY'
+  });
 
   const ex = rowsOf(rep, 'Data Exceptions');
   const ruled = ex.filter(e => e.Type === 'Excluded by rule');
@@ -93,7 +103,7 @@ test('missing lineup, unknown lineup name, missing DUPR ID, forfeit and an unfin
     teams: []
   };
   const rep = DUPR.build({ registrations: regs, scores });
-  const ready = new Set(rowsOf(rep, 'DUPR Ready').map(r => r['Game ID']));
+  const ready = new Set(readyIds(rep));
   const notes = Object.fromEntries(rowsOf(rep, 'Game Results').map(r => [r['Game ID'], r]));
   // A1-A2: away side never submitted mixed pairs → XD1 and XD2 out, WD/MD in.
   assert.ok(ready.has('D14-A1-A2-WD') && ready.has('D14-A1-A2-MD'));
@@ -142,7 +152,7 @@ test('team links: a Match Control team rename still links; an unknown team and a
     ]
   };
   const rep = DUPR.build({ registrations: regs, scores });
-  const ready = new Set(rowsOf(rep, 'DUPR Ready').map(r => r['Game ID']));
+  const ready = new Set(readyIds(rep));
   assert.deepStrictEqual(['WD', 'MD', 'XD1', 'XD2'].filter(c => ready.has('D14-B1-B2-' + c)), ['WD', 'MD', 'XD1', 'XD2']);
   assert.strictEqual(rowsOf(rep, 'Game Results').find(r => r['Game ID'] === 'D14-B1-B2-WD')['Team B'], 'Sunrise PB');
   assert.deepStrictEqual(['WD', 'MD', 'XD1', 'XD2'].filter(c => ready.has('D14-B3-B4-' + c)), []);
@@ -173,9 +183,12 @@ test('CSV is the DUPR Ready sheet, quoted where needed', () => {
   const csv = DUPR.toCsv(sheet(rep, 'DUPR Ready'));
   const lines = csv.trimEnd().split('\r\n');
   assert.strictEqual(lines.length, 8);
-  assert.strictEqual(lines[0], DUPR.DUPR_COLUMNS.map(([h]) => h).join(','));
-  assert.strictEqual(lines[1], "2026-11-14,DND's ALL-OUT Pickleball League,Doubles,D14-A1-A2-WD,DUPR 14,Women's Doubles,"
-    + 'D14-A1 W1,TD14A11,D14-A1 W2,TD14A13,D14-A2 W1,TD14A21,D14-A2 W2,TD14A23,21,15');
+  // Header is exactly DUPR's single-match-import.csv template.
+  assert.strictEqual(lines[0], 'matchType,event,date,playerA1,playerA1DuprId,playerA1ExternalId,playerA2,playerA2DuprId,playerA2ExternalId,'
+    + 'playerB1,playerB1DuprId,playerB1ExternalId,playerB2,playerB2DuprId,playerB2ExternalId,teamAGame1,teamBGame1,teamAGame2,teamBGame2,'
+    + 'teamAGame3,teamBGame3,teamAGame4,teamBGame4,teamAGame5,teamBGame5,location,scoreType');
+  assert.strictEqual(lines[1], "D,DND's ALL-OUT Pickleball League,2026-11-14,D14-A1 W1,TD14A11,,D14-A1 W2,TD14A13,,D14-A2 W1,TD14A21,,D14-A2 W2,TD14A23,,"
+    + '21,15,,,,,,,,,"Kingcourts Pickleball, San Fernando, Pampanga",RALLY');
   assert.strictEqual(DUPR.toCsv({ header: ['a'], rows: [['x, "y"']] }), 'a\r\n"x, ""y"""\r\n');
 });
 

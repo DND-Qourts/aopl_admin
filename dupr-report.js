@@ -5,8 +5,8 @@
                       Match Control team/player corrections)
    Rules:
      • Who played is never guessed. Mixed Doubles 1/2 players come from the lineup Match Control recorded for that
-       match. Women's/Men's Doubles players follow the format rule Match Control itself uses (the team's two women /
-       two men), and are labelled as such. Anything that cannot be resolved goes to Data Exceptions, not to DUPR.
+       match. Women's/Men's Doubles players are the team's two women / two men: every team has exactly two of each
+       (confirmed by the organizer, no substitutions), the same rule Match Control uses. Anything that cannot be resolved goes to Data Exceptions, not to DUPR.
      • DUPR Ready holds only finished, played (not forfeited) doubles games of finalized matches, with all four
        players identified and all four DUPR IDs present. Dreambreakers (4-player rotation) are excluded by rule.
    Exposes window.AOPL_DUPR = { build, toXlsx, toCsv, DUPR_COLUMNS }. */
@@ -54,27 +54,38 @@ const GAME = {
   3: { code: 'XD1', name: 'Mixed Doubles 1' }, 4: { code: 'XD2', name: 'Mixed Doubles 2' }, 5: { code: 'DB', name: 'Dreambreaker' }
 };
 
-/* DUPR-ready layout. INTERIM until the official DUPR bulk-upload template is supplied: change only this list
-   (header + value per eligible game) to match the template. Each `get` receives one eligible game row. */
+/* DUPR-ready layout: DUPR's official bulk-upload template ("single-match-import.csv", supplied 2026-12-02).
+   One DUPR match per row. Every ALL-OUT game (WD, MD, XD1, XD2) is a separate DUPR match because each has a different
+   set of four players, so its one game score goes in Game 1 and Games 2-5 stay empty. External IDs are optional and
+   left empty. Each `get` receives one eligible game row. */
+const DUPR_EVENT = {
+  matchType: 'D',                                            // doubles
+  scoreType: 'RALLY',                                        // ALL-OUT games were rally scoring to 21 (template example: SIDEOUT)
+  location: 'Kingcourts Pickleball, San Fernando, Pampanga'
+};
 const DUPR_COLUMNS = [
-  ['Match Date', g => g.date],
-  ['Event', () => EVENT.name],
-  ['Match Type', () => 'Doubles'],
-  ['Game ID', g => g.gameId],
-  ['Division', g => g.divisionLabel],
-  ['Game Category', g => g.category],
-  ['Team A Player 1', g => g.sides[0].players[0].name],
-  ['Team A Player 1 DUPR ID', g => g.sides[0].players[0].duprId],
-  ['Team A Player 2', g => g.sides[0].players[1].name],
-  ['Team A Player 2 DUPR ID', g => g.sides[0].players[1].duprId],
-  ['Team B Player 1', g => g.sides[1].players[0].name],
-  ['Team B Player 1 DUPR ID', g => g.sides[1].players[0].duprId],
-  ['Team B Player 2', g => g.sides[1].players[1].name],
-  ['Team B Player 2 DUPR ID', g => g.sides[1].players[1].duprId],
-  ['Team A Score', g => g.sides[0].points],
-  ['Team B Score', g => g.sides[1].points]
+  ['matchType', () => DUPR_EVENT.matchType],
+  ['event', () => EVENT.name],
+  ['date', g => g.date],
+  ['playerA1', g => g.sides[0].players[0].name],
+  ['playerA1DuprId', g => g.sides[0].players[0].duprId],
+  ['playerA1ExternalId', () => ''],
+  ['playerA2', g => g.sides[0].players[1].name],
+  ['playerA2DuprId', g => g.sides[0].players[1].duprId],
+  ['playerA2ExternalId', () => ''],
+  ['playerB1', g => g.sides[1].players[0].name],
+  ['playerB1DuprId', g => g.sides[1].players[0].duprId],
+  ['playerB1ExternalId', () => ''],
+  ['playerB2', g => g.sides[1].players[1].name],
+  ['playerB2DuprId', g => g.sides[1].players[1].duprId],
+  ['playerB2ExternalId', () => ''],
+  ['teamAGame1', g => g.sides[0].points],
+  ['teamBGame1', g => g.sides[1].points],
+  ...[2, 3, 4, 5].flatMap(k => [[`teamAGame${k}`, () => ''], [`teamBGame${k}`, () => '']]),
+  ['location', () => DUPR_EVENT.location],
+  ['scoreType', () => DUPR_EVENT.scoreType]
 ];
-const DUPR_TEMPLATE_IS_OFFICIAL = false;
+const DUPR_TEMPLATE_IS_OFFICIAL = true;
 
 /* ------------------------------------------------------------------ helpers */
 const norm = v => String(v ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -194,7 +205,7 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
         let players = [], source = '';
         if (!t) { issues.push(`Team for side ${i === 0 ? 'A' : 'B'} is not recorded.`); }
         else if (g.n === 1 || g.n === 2) {
-          source = g.n === 1 ? "Format rule: team's 2 women" : "Format rule: team's 2 men";
+          source = g.n === 1 ? "Roster: team's 2 women" : "Roster: team's 2 men";
           const pick = t.roster.filter(p => g.n === 1 ? isFemale(p.gender) : isMale(p.gender));
           if (!t.reg) issues.push(`${t.name}: team not linked to a registration.`);
           else if (pick.length !== 2) issues.push(`${t.name}: registration has ${pick.length} ${g.n === 1 ? 'women' : 'men'}, so the ${gameDef.name} pair cannot be determined.`);
@@ -304,7 +315,8 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
     ['Exceptions needing review', exceptions.filter(e => e.kind === 'Needs review').length],
     ['Games excluded by rule (Dreambreaker, forfeit)', exceptions.filter(e => e.kind === 'Excluded by rule').length],
     ['DUPR Ready layout', DUPR_TEMPLATE_IS_OFFICIAL ? 'Official DUPR bulk-upload template' : 'INTERIM: not yet the official DUPR template. Do not upload until it is updated.'],
-    ['Who played', "Mixed Doubles 1 and 2: the lineup recorded in Match Control. Women's and Men's Doubles: the team's two women / two men (format rule; game-day substitutions are not recorded)."],
+    ['Who played', "Mixed Doubles 1 and 2: the lineup recorded in Match Control. Women's and Men's Doubles: the team's two women / two men (every team has exactly two of each; no substitutions)."],
+    ['DUPR upload', `One row per game, in DUPR's bulk-upload layout: matchType ${DUPR_EVENT.matchType}, scoreType ${DUPR_EVENT.scoreType}, location "${DUPR_EVENT.location}". The game score is in Game 1.`],
     ['Read-only', 'Generating this report changes nothing in registrations, scores, standings or the bracket.']
   ];
 
@@ -404,5 +416,5 @@ function toXlsx(sheets) {
   ]);
 }
 
-root.AOPL_DUPR = { build, toXlsx, toCsv, DUPR_COLUMNS, DRAW, SCHEDULE, DUPR_TEMPLATE_IS_OFFICIAL };
+root.AOPL_DUPR = { build, toXlsx, toCsv, DUPR_COLUMNS, DUPR_EVENT, DRAW, SCHEDULE, DUPR_TEMPLATE_IS_OFFICIAL };
 })(typeof window !== 'undefined' ? window : globalThis);

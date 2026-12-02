@@ -40,7 +40,7 @@ async function openReports({ perms, rpc = scores, page: pagePath } = {}) {
   test(`${pagePath}: Export DUPR Report downloads the workbook, reading only`, async () => {
     const { page, context, calls, blocked } = await openReports({ page: pagePath });
     const card = page.locator('.report-card', { hasText: 'DUPR Report' });
-    assert.match(await card.innerText(), /interim layout/);
+    assert.doesNotMatch(await card.innerText(), /interim layout/);
     const [download] = await Promise.all([page.waitForEvent('download'), card.locator('button', { hasText: 'Export DUPR Report' }).click()]);
     assert.match(download.suggestedFilename(), /^all-out-dupr-report-\d{4}-\d{2}-\d{2}\.xlsx$/);
     const file = path.join(os.tmpdir(), `dupr-ui-${process.pid}.xlsx`);
@@ -69,10 +69,12 @@ test('DUPR CSV downloads only the DUPR-ready games', async () => {
   const { page, context } = await openReports();
   const card = page.locator('.report-card', { hasText: 'DUPR Report' });
   const [download] = await Promise.all([page.waitForEvent('download'), card.locator('button', { hasText: 'DUPR CSV' }).click()]);
-  assert.match(download.suggestedFilename(), /^all-out-dupr-ready-interim-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.match(download.suggestedFilename(), /^all-out-dupr-ready-\d{4}-\d{2}-\d{2}\.csv$/);
   const lines = fs.readFileSync(await download.path(), 'utf8').trimEnd().split('\r\n');
   assert.strictEqual(lines.length, 5);
-  assert.deepStrictEqual(lines.slice(1).map(l => l.split(',')[3]), ['D16-A1-A2-WD', 'D16-A1-A2-MD', 'D16-A1-A2-XD1', 'D16-A1-A2-XD2']);
+  assert.ok(lines[0].startsWith('matchType,event,date,playerA1,'));
+  // WD, MD, XD1, XD2 of D16-A1-A2 (playerA1 of each), no Dreambreaker.
+  assert.deepStrictEqual(lines.slice(1).map(l => l.split(',')[3]), ['D16-A1 W1', 'D16-A1 M1', 'D16-A1 M1', 'D16-A1 M2']);
   await context.close();
 });
 
