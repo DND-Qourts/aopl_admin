@@ -3502,6 +3502,7 @@ renderNav();renderDashboard();
 <!-- supabase-js 2.118.0, self-hosted and pinned (was an unpinned jsDelivr @2 script). Update: see vendor/README.md -->
 <script src="./vendor/supabase-js-2.118.0.umd.js" integrity="sha384-TcHRA3zBbn+Lexh5n+Oil4guNPOS3rjNDpGRAN46u/s/mB2IZ50ceC6TYDU2yvgK"></script>
 <script src="./config.js"></script>
+<script src="./dupr-report.js"></script>
 <script>
 // A tab left open across a release keeps running the old page: it showed an NR player as 0.00 and could not verify them.
 // Every 5 minutes and when the tab comes back into view, compare this page's Last-Modified with the live one and offer a reload.
@@ -4112,6 +4113,39 @@ renderNav();renderDashboard();
     showToast("Report exported",`${rows.length} row(s) generated from production.`);
   };
 
+  // Reports → DUPR Report. READ-ONLY: reads the registrations snapshot and Match Control's admin score feed
+  // (get_allout_admin_scores_v1), builds the workbook in the browser (dupr-report.js) and writes nothing.
+  let duprExportBusy=false;
+  window.exportDuprReport=async function(format){
+    if(!hasPermission("reports_export")){showToast("Access restricted","Your role cannot export reports.");return}
+    const D=window.AOPL_DUPR;
+    if(!D){showToast("DUPR Report unavailable","The report module did not load. Reload the page and try again.");return}
+    if(duprExportBusy) return;
+    duprExportBusy=true;
+    showToast("Preparing DUPR Report","Reading registrations and Match Control results…");
+    try{
+      await loadLiveRegistrations(true);
+      const {data,error}=await client.rpc("get_allout_admin_scores_v1");
+      if(error){
+        const msg=String(error.message||"");
+        if(error.code==="42501") throw new Error("Your admin role needs the Record match scores or Correct final scores permission to read Match Control lineups.");
+        if(error.code==="PGRST202"||/could not find the function/i.test(msg)) throw new Error("Match Control scoring is not installed on this database.");
+        throw new Error(msg||"MATCH_CONTROL_READ_FAILED");
+      }
+      const rep=D.build({registrations:liveRegistrationsSnapshot?.registrations||[],scores:data||{}});
+      const stamp=new Date().toISOString().slice(0,10);
+      if(format==="csv"){
+        const ready=rep.sheets.find(s=>s.name==="DUPR Ready");
+        downloadText(D.toCsv(ready),`all-out-dupr-ready${D.DUPR_TEMPLATE_IS_OFFICIAL?"":"-interim"}-${stamp}.csv`,"text/csv;charset=utf-8");
+      }else{
+        downloadText(D.toXlsx(rep.sheets),`all-out-dupr-report-${stamp}.xlsx`,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      }
+      showToast("DUPR Report exported",`${rep.counts.eligible} DUPR-ready game(s) of ${rep.counts.games} recorded · ${rep.counts.missingNames} game(s) missing player names (highlighted) · ${rep.counts.review} item(s) to review in Data Exceptions.`);
+    }catch(err){
+      showToast("DUPR Report failed",err.message||"Unable to build the report.");
+    }finally{duprExportBusy=false}
+  };
+
   async function renderLiveReports(){
     reportsView.innerHTML=`<div class="eyebrow">REPORTING & RECONCILIATION · LIVE</div><h1>Reports</h1><div class="sub">Loading production operations data…</div>`;
     try{
@@ -4138,6 +4172,7 @@ renderNav();renderDashboard();
           <div class="report-card"><h3>Confirmed Roster</h3><div class="lineitem"><span>Confirmed teams</span><b>${confirmed.length}</b></div><div class="lineitem"><span>Confirmed players</span><b>${confirmed.reduce((s,r)=>s+(r.players||[]).filter(m=>m.active_entry!==false).length,0)}</b></div><div class="report-actions">${btn("confirmed")}</div></div>
           <div class="report-card"><h3>Outstanding Actions</h3><div class="lineitem"><span>Under Review</span><b>${active.filter(r=>r.status==="under_review").length}</b></div><div class="lineitem"><span>Action Required</span><b>${active.filter(r=>r.status==="action_required").length}</b></div><div class="lineitem"><span>Waitlisted</span><b>${active.filter(r=>r.status==="waitlisted").length}</b></div><div class="lineitem"><span>Payment Overdue</span><b>${active.filter(r=>r.status==="payment_overdue").length}</b></div><div class="report-actions">${btn("outstanding")}</div></div>
           <div class="report-card"><h3>DUPR & Eligibility</h3><div class="lineitem"><span>Active players</span><b>${players}</b></div><div class="lineitem"><span>Verified DUPR</span><b>${verifiedDupr}</b></div><div class="lineitem"><span>Needs review</span><b>${Math.max(0,players-verifiedDupr)}</b></div><div class="report-actions">${btn("dupr")}</div></div>
+          <div class="report-card"><h3>DUPR Report</h3><div class="lineitem"><span>Teams, game results, player history</span><b>.xlsx</b></div><div class="lineitem"><span>DUPR-ready games only</span><b>.csv</b></div><div class="lineitem"><span>Source</span><b>Registrations + Match Control</b></div><div class="lineitem"><span>Read-only</span><b>Changes nothing</b></div>${window.AOPL_DUPR&&!window.AOPL_DUPR.DUPR_TEMPLATE_IS_OFFICIAL?`<div class="dim" style="font-size:12px;margin-top:6px">DUPR Ready uses an interim layout until the official DUPR upload template is added.</div>`:""}<div class="report-actions">${exp?`<button class="mini-btn" onclick="exportDuprReport('xlsx')">Export DUPR Report</button> <button class="mini-btn" onclick="exportDuprReport('csv')">DUPR CSV</button>`:`<span class="dim">View only</span>`}</div></div>
           <div class="report-card"><h3>Shirt Sizes</h3>${["2XS","XS","S","M","L","XL","2XL","3XL"].map(sz=>`<div class="lineitem"><span>${sz}</span><b>${shirtCounts[sz]||0}</b></div>`).join("")}<div class="report-actions">${btn("shirts")}</div></div>
           <div class="report-card"><h3>Contact Directory</h3><div class="lineitem"><span>Active teams</span><b>${active.length}</b></div><div class="lineitem"><span>Active player contacts</span><b>${players}</b></div><div class="report-actions">${btn("contacts")}</div></div>
         </div>`;
