@@ -4140,7 +4140,7 @@ renderNav();renderDashboard();
       }else{
         downloadText(D.toXlsx(rep.sheets),`all-out-dupr-report-${stamp}.xlsx`,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       }
-      showToast("DUPR Report exported",`${rep.counts.eligible} DUPR-ready game(s) of ${rep.counts.games} recorded · ${rep.counts.review} item(s) to review in Data Exceptions.`);
+      showToast("DUPR Report exported",`${rep.counts.eligible} DUPR-ready game(s) of ${rep.counts.games} recorded · ${rep.counts.missingNames} game(s) missing player names (highlighted) · ${rep.counts.review} item(s) to review in Data Exceptions.`);
     }catch(err){
       showToast("DUPR Report failed",err.message||"Unable to build the report.");
     }finally{duprExportBusy=false}

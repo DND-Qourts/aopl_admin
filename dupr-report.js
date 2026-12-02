@@ -245,14 +245,18 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
       if (finished && !forfeit && winner === null) issues.push(`Score ${g.h}-${g.a} has no winner.`);
       const eligible = !ruleExcl.length && !issues.length;
 
+      // Player names Match Control did not record (or that match nobody on the roster): highlighted in the workbook.
+      const missingNames = g.n === 5 ? [] : sides.flatMap(s => s.source === 'Not recorded' ? [`${s.team}: ${gameDef.name} pair not recorded`]
+        : s.players.length < 2 ? [`${s.team || 'Unknown team'}: players unknown (team not linked to a registration)`]
+        : s.players.filter(p => !p.resolved).map(p => `${s.team}: "${p.name}" is not on the roster`));
       const sched = SCHEDULE[m.id] || [];
       const row = { matchId: m.id, gameId, gameNo: g.n, date: EVENT.date, div: info.div, divisionLabel: DIVISION_LABEL[info.div],
         bracket: info.bracket, stage: info.stage, stageOrder: info.order, time: sched[0] || '', court: sched[1] || '',
-        category: gameDef.name, sides, finished, forfeit, winner, matchStatus: m.status || '', eligible, issues, ruleExcl };
+        category: gameDef.name, sides, finished, forfeit, winner, matchStatus: m.status || '', eligible, issues, ruleExcl, missingNames };
       games.push(row);
       ruleExcl.forEach(r => exceptions.push({ kind: 'Excluded by rule', record: 'Game', matchId: m.id, gameId, division: row.divisionLabel,
         team: sides.map(s => s.team).join(' vs '), player: '', issue: r, action: 'None: kept in Game Results, left out of DUPR Ready.' }));
-      issues.forEach(r => addEx({ record: 'Game', matchId: m.id, gameId, division: row.divisionLabel, team: sides.map(s => s.team).join(' vs '),
+      issues.forEach(r => addEx({ record: 'Game', names: /lineup was not recorded|is not on the registration roster|not linked to a registration/.test(r), matchId: m.id, gameId, division: row.divisionLabel, team: sides.map(s => s.team).join(' vs '),
         issue: r, action: 'Correct it in Match Control or the registration, then export again.' }));
     }
   }
@@ -275,7 +279,7 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
     g.sides[0].team, pl(g.sides[0], 0).name, pl(g.sides[0], 0).duprId, pl(g.sides[0], 1).name, pl(g.sides[0], 1).duprId,
     g.sides[1].team, pl(g.sides[1], 0).name, pl(g.sides[1], 0).duprId, pl(g.sides[1], 1).name, pl(g.sides[1], 1).duprId,
     g.sides[0].points, g.sides[1].points, g.winner === null ? '' : g.sides[g.winner].team, resultType(g),
-    g.gameNo === 5 ? g.sides[0].source : [...new Set(g.sides.map(s => s.source))].join(' / '), g.matchStatus, yesNo(g.eligible),
+    g.gameNo === 5 ? g.sides[0].source : [...new Set(g.sides.map(s => s.source))].join(' / '), g.matchStatus, yesNo(g.eligible), g.missingNames.join('; '),
     [...g.ruleExcl, ...g.issues].join(' ')]);
 
   // ---- Sheet 3: Individual Player Match History (finished doubles games with identified players)
@@ -312,6 +316,7 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
     ['Matches with scores', recorded.size], ['Matches final', finalMatches], ['Games recorded', games.length],
     ['Doubles games finished', games.filter(g => g.finished && g.gameNo !== 5).length],
     ['Games in DUPR Ready', eligible.length],
+    ['Games missing player names (highlighted yellow)', games.filter(g => g.missingNames.length).length],
     ['Exceptions needing review', exceptions.filter(e => e.kind === 'Needs review').length],
     ['Games excluded by rule (Dreambreaker, forfeit)', exceptions.filter(e => e.kind === 'Excluded by rule').length],
     ['DUPR Ready layout', DUPR_TEMPLATE_IS_OFFICIAL ? 'Official DUPR bulk-upload template' : 'INTERIM: not yet the official DUPR template. Do not upload until it is updated.'],
@@ -327,18 +332,21 @@ function build({ registrations = [], scores = {}, generatedAt = new Date() } = {
     { name: 'Game Results', header: ['Matchup ID', 'Game ID', 'Match Date', 'Division', 'Bracket', 'Stage', 'Scheduled', 'Court', 'Game #', 'Game Category',
       'Team A', 'Team A Player 1', 'Team A Player 1 DUPR ID', 'Team A Player 2', 'Team A Player 2 DUPR ID',
       'Team B', 'Team B Player 1', 'Team B Player 1 DUPR ID', 'Team B Player 2', 'Team B Player 2 DUPR ID',
-      'Team A Score', 'Team B Score', 'Winning Team', 'Result Type', 'Players From', 'Match Status', 'DUPR Eligible', 'Notes'],
-      rows: gameRows, widths: [12, 16, 11, 9, 10, 22, 10, 6, 7, 17, 28, 24, 14, 24, 14, 28, 24, 14, 24, 14, 8, 8, 28, 11, 30, 11, 9, 60] },
+      'Team A Score', 'Team B Score', 'Winning Team', 'Result Type', 'Players From', 'Match Status', 'DUPR Eligible', 'Missing Names', 'Notes'],
+      rows: gameRows, widths: [12, 16, 11, 9, 10, 22, 10, 6, 7, 17, 28, 24, 14, 24, 14, 28, 24, 14, 24, 14, 8, 8, 28, 11, 30, 11, 9, 44, 60],
+      highlight: new Set(games.map((g, i) => g.missingNames.length ? i : -1).filter(i => i >= 0)) },
     { name: 'Player Match History', header: ['Player', 'DUPR ID', 'Team', 'Division', 'Match Date', 'Matchup ID', 'Game ID', 'Stage', 'Game Category',
       'Partner', 'Partner DUPR ID', 'Opponent 1', 'Opponent 1 DUPR ID', 'Opponent 2', 'Opponent 2 DUPR ID', 'Points Earned', 'Points Conceded', 'Result', 'DUPR Eligible'],
       rows: histRows, widths: [24, 14, 28, 9, 11, 12, 16, 22, 17, 24, 14, 24, 14, 24, 14, 8, 8, 14, 9] },
     { name: 'DUPR Ready', header: DUPR_COLUMNS.map(([h]) => h), rows: duprRows, widths: DUPR_COLUMNS.map(([h]) => Math.max(12, h.length + 2)) },
     { name: 'Data Exceptions', header: ['Type', 'Record', 'Matchup ID', 'Game ID', 'Division', 'Team', 'Player', 'Issue', 'Action Needed'],
-      rows: exRows, widths: [16, 8, 12, 16, 9, 40, 24, 70, 60] }
+      rows: exRows, widths: [16, 8, 12, 16, 9, 40, 24, 70, 60],
+      highlight: new Set(exceptions.map((e, i) => e.names ? i : -1).filter(i => i >= 0)) }
   ];
   return { sheets, games, eligible, exceptions, teams: [...teams.values()],
     counts: { games: games.length, eligible: eligible.length, review: exceptions.filter(e => e.kind === 'Needs review').length,
-              excluded: exceptions.filter(e => e.kind === 'Excluded by rule').length, finalMatches } };
+              excluded: exceptions.filter(e => e.kind === 'Excluded by rule').length, finalMatches,
+              missingNames: games.filter(g => g.missingNames.length).length } };
 }
 
 /* ------------------------------------------------------------------ CSV (the DUPR Ready sheet) */
@@ -384,12 +392,14 @@ const xmlEsc = v => String(v ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u
 const colName = i => { let s = ''; i++; while (i) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
 function sheetXml(sheet) {
   const width = sheet.header.length, rows = [sheet.header, ...sheet.rows];
-  const cell = (v, r, c, header) => {
-    const ref = colName(c) + (r + 1);
-    if (!header && typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"><v>${v}</v></c>`;
-    return `<c r="${ref}" t="inlineStr"${header ? ' s="1"' : ''}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  // Style 1 = bold header; style 2 = yellow row (sheet.highlight holds 0-based data row indexes).
+  const cell = (v, r, c, style) => {
+    const ref = colName(c) + (r + 1), s = style ? ` s="${style}"` : '';
+    if (style !== 1 && typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${s}><v>${v}</v></c>`;
+    return `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   };
-  const body = rows.map((row, r) => `<row r="${r + 1}">${row.slice(0, width).map((v, c) => cell(v, r, c, r === 0)).join('')}</row>`).join('');
+  const styleOf = r => r === 0 ? 1 : sheet.highlight && sheet.highlight.has(r - 1) ? 2 : 0;
+  const body = rows.map((row, r) => `<row r="${r + 1}">${row.slice(0, width).map((v, c) => cell(v, r, c, styleOf(r))).join('')}</row>`).join('');
   const cols = (sheet.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
   const last = colName(width - 1) + rows.length;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -408,7 +418,7 @@ function toXlsx(sheets) {
   const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE7E6E6"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE7E6E6"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFEB3B"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   return zip([
     { name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rels },
     { name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: wbRels }, { name: 'xl/styles.xml', data: styles },

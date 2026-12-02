@@ -110,6 +110,28 @@ test('missing lineup, unknown lineup name, missing DUPR ID, forfeit and an unfin
   assert.ok(!ready.has('D14-A1-A2-XD1') && !ready.has('D14-A1-A2-XD2'));
   assert.match(notes['D14-A1-A2-XD1'].Notes, /3M Smash Squad: Mixed Doubles 1 lineup was not recorded/);
   assert.strictEqual(notes['D14-A1-A2-XD1']['Team B Player 1'], '', 'nobody is guessed');
+  assert.strictEqual(notes['D14-A1-A2-XD1']['Missing Names'], '3M Smash Squad: Mixed Doubles 1 pair not recorded');
+  assert.strictEqual(notes['D14-A1-A2-WD']['Missing Names'], '');
+  // Games missing names are highlighted: exactly A1-A2 XD1/XD2 and A3-A4 XD1.
+  const gr = sheet(rep, 'Game Results');
+  const lit = [...gr.highlight].map(i => gr.rows[i][1]).sort();
+  assert.deepStrictEqual(lit, ['D14-A1-A2-XD1', 'D14-A1-A2-XD2', 'D14-A3-A4-XD1']);
+  assert.strictEqual(rep.counts.missingNames, 3);
+  const exs = sheet(rep, 'Data Exceptions');
+  assert.deepStrictEqual([...exs.highlight].map(i => exs.rows[i][3]).sort(), ['D14-A1-A2-XD1', 'D14-A1-A2-XD2', 'D14-A3-A4-XD1']);
+  // The yellow highlight survives into the .xlsx.
+  if (hasPython()) {
+    const file = path.join(os.tmpdir(), `dupr-hl-${process.pid}.xlsx`);
+    fs.writeFileSync(file, DUPR.toXlsx(rep.sheets));
+    const fills = JSON.parse(execFileSync('python3', ['-I', '-c', `
+import json, sys, openpyxl
+ws = openpyxl.load_workbook(sys.argv[1])['Game Results']
+print(json.dumps({r[1].value: r[0].fill.fgColor.rgb for r in ws.iter_rows(min_row=2) if r[0].fill.fill_type == 'solid'}))
+`, file]).toString());
+    fs.unlinkSync(file);
+    assert.deepStrictEqual(Object.keys(fills).sort(), ['D14-A1-A2-XD1', 'D14-A1-A2-XD2', 'D14-A3-A4-XD1']);
+    assert.ok(Object.values(fills).every(c => c === 'FFFFEB3B'));
+  }
   // A3-A4: a lineup name that is not on the registration roster.
   assert.ok(!ready.has('D14-A3-A4-XD1'));
   assert.match(notes['D14-A3-A4-XD1'].Notes, /lineup name "Somebody Else" is not on the registration roster/);
@@ -209,7 +231,7 @@ print(json.dumps({'sheets': wb.sheetnames, 'freeze': gr.freeze_panes, 'rows': {s
   assert.strictEqual(out.rows['DUPR Ready'], 8);
   assert.strictEqual(out.dupr, 'TD14A11');
   assert.deepStrictEqual([out.score, out.scoreType], [21, 'int']);
-  assert.strictEqual(out.filter, 'A1:AB9');
+  assert.strictEqual(out.filter, 'A1:AC9');
   fs.unlinkSync(file);
 });
 
